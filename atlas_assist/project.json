@@ -1,0 +1,10 @@
+{
+  "project": "symbolon",
+  "sources": [
+    "README.md",
+    "docs/architecture.md",
+    "docs/conformance-matrix.md",
+    "docs/validation.md"
+  ],
+  "sample_query": "contract verification"
+}
