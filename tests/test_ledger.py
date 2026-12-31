@@ -1,7 +1,9 @@
+from contextlib import ExitStack, closing
 import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from symbolon.ledger import Ledger, LedgerError, IdempotencyConflict, InsufficientFunds, MAX_AMOUNT
@@ -102,6 +104,46 @@ class LedgerTests(unittest.TestCase):
                 self.assertTrue(second.verify_integrity()["valid"])
             finally:
                 second.close()
+
+    def test_integrity_report_uses_one_committed_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            path = Path(directory) / "ledger.db"
+            reader = stack.enter_context(closing(Ledger(path)))
+            reader.db.execute("PRAGMA journal_mode=WAL")
+            reader.create_account("a")
+            reader.create_account("b")
+            reader.mint_test_funds("a", 100, "seed")
+            writer = stack.enter_context(closing(Ledger(path)))
+            read_entries = reader.entries
+
+            def commit_after_read():
+                entries = read_entries()
+                writer.transfer("a", "b", 20, "other-connection")
+                return entries
+
+            with patch.object(reader, "entries", side_effect=commit_after_read):
+                report = reader.verify_integrity()
+            self.assertEqual(report["journal_entries"], 1)
+            self.assertEqual(report["total_postings"], 2)
+            self.assertEqual(report["head_hash"], read_entries()[0]["entry_hash"])
+            self.assertFalse(reader.db.in_transaction)
+            latest = reader.verify_integrity()
+            self.assertEqual(latest["journal_entries"], 2)
+            self.assertEqual(latest["total_postings"], 4)
+
+    def test_integrity_preserves_caller_transaction(self):
+        with self.ledger._transaction():
+            report = self.ledger.verify_integrity()
+            self.assertTrue(report["valid"])
+            self.assertTrue(self.ledger.db.in_transaction)
+        self.assertFalse(self.ledger.db.in_transaction)
+
+    def test_integrity_failure_releases_owned_snapshot(self):
+        with patch.object(self.ledger, "entries", side_effect=LedgerError("test failure")):
+            with self.assertRaises(LedgerError):
+                self.ledger.verify_integrity()
+        self.assertFalse(self.ledger.db.in_transaction)
+        self.assertTrue(self.ledger.verify_integrity()["valid"])
 
     def test_concurrent_connections_cannot_double_spend(self):
         with tempfile.TemporaryDirectory() as directory:
