@@ -21,6 +21,8 @@ marketplace. The [enhanced report](docs/enhanced-report.md) develops the product
 and commercial case. The [source audit](docs/source-audit.md) records corrections
 to the founding research and bounds what the evidence establishes.
 
+The [Symbolon white paper](wiki/Whitepaper.md) shows how changing only the invoice identifier leaves the arithmetic correct while breaking the match with the agreed record.
+
 ## See it in action
 
 Give Symbolon two synthetic invoice deliveries: one with the expected total of
