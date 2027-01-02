@@ -113,15 +113,25 @@ class Ledger:
             self.db.close()
 
     @contextmanager
-    def _transaction(self):
+    def _transaction(self, *, immediate=True):
         with self._lock:
-            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
             try:
                 yield
                 self.db.execute("COMMIT")
             except BaseException:
                 self.db.execute("ROLLBACK")
                 raise
+
+    @contextmanager
+    def _read_snapshot(self):
+        """Own a deferred read transaction unless the caller already owns one."""
+        with self._lock:
+            if self.db.in_transaction:
+                yield
+            else:
+                with self._transaction(immediate=False):
+                    yield
 
     def _atomic(self, key, request, operation):
         identifier(key, "idempotency key")
@@ -219,8 +229,8 @@ class Ledger:
             return [dict(row) for row in self.db.execute("SELECT * FROM journal ORDER BY journal_id")]
 
     def verify_integrity(self):
-        """Return a check report, or raise LedgerError on any inconsistency."""
-        with self._lock:
+        """Check one consistent SQLite snapshot, or raise LedgerError."""
+        with self._read_snapshot():
             previous = GENESIS_HASH
             entries = self.entries()
             for expected_id, record in enumerate(entries, 1):
